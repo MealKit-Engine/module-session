@@ -88,7 +88,7 @@ struct ChatMessage {
 };
 
 // Content hash components (compared separately to report rejection reasons): order of game::MatchData::contentParts
-enum class ContentPart : u8 { Scene, Models, Tuning, Project, Tables, Count };
+enum class ContentPart : u8 { Scene, Models, Tuning, Project, Tables, Dialogue, Count };
 
 // Connection rejection reason (client, rejectInfo())
 // Input: the host only takes players with its own input kind. Crossplay: another OS and one side turned crossplay off
