@@ -93,6 +93,14 @@ enum class ContentPart : u8 { Scene, Models, Tuning, Project, Tables, Dialogue, 
 // Connection rejection reason (client, rejectInfo())
 // Input: the host only takes players with its own input kind. Crossplay: another OS and one side turned crossplay off
 enum class RejectReason : u8 { None, Version, Platform, Content, Full, InProgress, Input, Crossplay };
+// A pack mounted on this peer (platform/Pack.h manifest: id and version). The host sends its list with every rejection, so a client
+// that is missing a DLC or mod can say which one (docs/DECISIONS.md 2026-12-16)
+struct PackInfo {
+    std::string id;
+    std::string version;
+};
+inline constexpr u32 kMaxPacks = 16; // listed packs per peer (more are left out of the rejection text)
+
 struct RejectInfo {
     RejectReason reason = RejectReason::None;
     u32 contentMask = 0;      // Content: differing components (bit = ContentPart)
@@ -100,6 +108,7 @@ struct RejectInfo {
     std::string hostGroup;    // Platform: the host's determinism group
     std::string hostPlatform; // Crossplay: the host's OS
     InputKind hostInput = InputKind::KeyboardMouse; // Input: the host's input kind
+    std::vector<PackInfo> hostPacks; // the host's packs (every rejection; empty from a host without the list)
 };
 
 // Cuts a UTF-8 string to at most maxBytes on character boundaries (names, chat)
