@@ -69,6 +69,9 @@ public:
     const std::vector<u8>& loadout(u32 player) const override;
     bool sendChat(const std::string& text) override;
     const std::vector<ChatMessage>& chatLog() const override;
+    bool kickPlayer(u32) override { return false; } // nobody else is here
+    bool passHost(u32) override { return false; }
+    bool movePlayer(u32, u32) override { return false; }
     void startMatch(u64 seed, u32 matchData) override;
     void returnToLobby() override;
 
@@ -133,6 +136,9 @@ public:
     const std::vector<u8>& loadout(u32 player) const override { return t->loadout(player); }
     bool sendChat(const std::string& text) override { return t->sendChat(text); }
     const std::vector<ChatMessage>& chatLog() const override { return t->chatLog(); }
+    bool kickPlayer(u32 player) override { return t->kickPlayer(player); }
+    bool passHost(u32 player) override { return t->passHost(player); }
+    bool movePlayer(u32 player, u32 to) override { return t->movePlayer(player, to); }
     void startMatch(u64 seed, u32 matchData) override { t->startMatch(seed, matchData); }
     void returnToLobby() override { t->returnToLobby(); }
     bool canExecute(u32 tick) const override { return t->canExecute(tick); }

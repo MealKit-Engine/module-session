@@ -71,7 +71,7 @@ const char* inputKindName(InputKind kind); // "keyboard/mouse", "gamepad", "touc
 
 // One person in the lobby (collected by the host and distributed via lobby signals)
 struct LobbyMember {
-    u8 player = 0; // player index (host 0). Renumbered without gaps when the match starts
+    u8 player = 0; // player index (the host's is 0 unless the host changed or moved). Renumbered without gaps when the match starts
     std::string name;
     bool ready = false;
     bool host = false;
@@ -92,7 +92,8 @@ enum class ContentPart : u8 { Scene, Models, Tuning, Project, Tables, Dialogue, 
 
 // Connection rejection reason (client, rejectInfo())
 // Input: the host only takes players with its own input kind. Crossplay: another OS and one side turned crossplay off
-enum class RejectReason : u8 { None, Version, Platform, Content, Full, InProgress, Input, Crossplay };
+// Kicked: the host removed this player from the room (Session::kickPlayer)
+enum class RejectReason : u8 { None, Version, Platform, Content, Full, InProgress, Input, Crossplay, Kicked };
 // A pack mounted on this peer (platform/Pack.h manifest: id and version). The host sends its list with every rejection, so a client
 // that is missing a DLC or mod can say which one (docs/DECISIONS.md 2026-12-16)
 struct PackInfo {
@@ -177,6 +178,15 @@ public:
     // One line, cut to kMaxChatBytes; false for empty lines or faster than kChatInterval. Not in input recordings
     virtual bool sendChat(const std::string& text) = 0;
     virtual const std::vector<ChatMessage>& chatLog() const = 0; // received order, the last kChatLogSize lines
+    // Room management, host only (false: not the host, no such player, or not possible in this state)
+    // Removes a player, in the lobby or mid-match. Their session ends with RejectReason::Kicked, and that game can't come back while this
+    // host keeps the room (a restarted game is a new person to the session)
+    virtual bool kickPlayer(u32 player) = 0;
+    // Lobby: the player becomes the host and I stay in the room as a player, in my place. Everyone else follows by themselves
+    virtual bool passHost(u32 player) = 0;
+    // Lobby: the player takes the place (index below maxPlayers) `to`; whoever is there takes theirs. The match keeps this order, without gaps.
+    // Until the first move the host is player 0 in a match
+    virtual bool movePlayer(u32 player, u32 to) = 0;
     virtual void startMatch(u64 seed, u32 matchData) = 0; // host only: lobby → running
     virtual void returnToLobby() = 0;                     // host only: running → lobby
 
