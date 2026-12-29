@@ -21,8 +21,15 @@ struct Slot {
 };
 
 struct Command {
+    u8 player = 0;
     u8 size = 0;
     u8 data[kMaxCommandBytes];
+};
+
+struct Guest { // another player on this PC
+    std::string name;        // empty: made from mine
+    bool ownLoadout = false; // false: a copy of mine
+    std::vector<u8> loadout;
 };
 
 } // namespace
@@ -42,6 +49,8 @@ struct LocalSession::Impl {
     InputKind localInput = InputKind::KeyboardMouse;
     std::vector<u8> localLoadout;
     std::vector<u8> loadouts[kMaxPlayers];
+    std::vector<Guest> guests; // local players 1..: player index = local index
+    u32 localCount() const { return replay ? 1u : 1u + static_cast<u32>(guests.size()); }
     std::vector<LobbyMember> members;
     std::vector<ChatMessage> chatLog;
     u32 chatSerial = 0;
@@ -51,7 +60,7 @@ struct LocalSession::Impl {
     u32 finalNext = 0;
     std::vector<Command> pendingCommands;
     bool delayChangePending = false;
-    PlayerInput lastLocalInput{};
+    PlayerInput lastLocalInput[kMaxLocalPlayers] = {};
     std::vector<TickInputs> replayInputs;
     std::vector<u64> replayHashes;
     bool desynced = false;
@@ -81,6 +90,18 @@ struct LocalSession::Impl {
         self.input = localInput;
         self.loadout = localLoadout;
         members.push_back(std::move(self));
+        for (u32 i = 1; i < localCount(); ++i) {
+            const Guest& g = guests[i - 1];
+            LobbyMember entry;
+            entry.player = static_cast<u8>(i);
+            entry.name = guestName(g.name, localName, i);
+            if (entry.name.empty()) entry.name = "P" + std::to_string(i + 1);
+            entry.ready = true;
+            entry.input = InputKind::Gamepad;
+            entry.loadout = g.ownLoadout ? g.loadout : localLoadout;
+            entry.guest = true;
+            members.push_back(std::move(entry));
+        }
     }
 
     void beginRunning() {
@@ -95,23 +116,30 @@ struct LocalSession::Impl {
         desyncTick = 0;
         pendingCommands.clear();
         delayChangePending = false;
-        lastLocalInput = {};
+        for (PlayerInput& input : lastLocalInput) input = {};
         state = SessionState::Running;
     }
 
-    // Commands go into the tick being confirmed, in send order (net: player index first, and there is only player 0)
+    // Commands go into the tick being confirmed: player index first, then send order; a player's rest waits for the next tick (as in net)
     void packCommands(TickInputs& in) {
         in.commandBytes = 0;
-        size_t taken = 0;
-        for (; taken < pendingCommands.size(); ++taken) {
-            const Command& c = pendingCommands[taken];
-            if (in.commandBytes + 2u + c.size > kCommandBytesPerTick) break;
-            in.commands[in.commandBytes] = 0;
-            in.commands[in.commandBytes + 1] = c.size;
-            std::memcpy(in.commands + in.commandBytes + 2, c.data, c.size);
-            in.commandBytes = static_cast<u16>(in.commandBytes + 2u + c.size);
+        std::vector<Command> rest;
+        for (u32 player = 0; player < playerCount; ++player) {
+            bool full = false;
+            for (const Command& c : pendingCommands) {
+                if (c.player != player) continue;
+                full = full || in.commandBytes + 2u + c.size > kCommandBytesPerTick;
+                if (full) {
+                    rest.push_back(c);
+                    continue;
+                }
+                in.commands[in.commandBytes] = c.player;
+                in.commands[in.commandBytes + 1] = c.size;
+                std::memcpy(in.commands + in.commandBytes + 2, c.data, c.size);
+                in.commandBytes = static_cast<u16>(in.commandBytes + 2u + c.size);
+            }
         }
-        pendingCommands.erase(pendingCommands.begin(), pendingCommands.begin() + static_cast<std::ptrdiff_t>(taken));
+        pendingCommands = std::move(rest);
     }
 
     // A slot with my input is complete: confirm it and the ones after it
@@ -135,7 +163,7 @@ struct LocalSession::Impl {
         for (u32 t = tick + inputDelay; t < tick + next; ++t) { // the gap gets my last input
             Slot& s = claim(t);
             if (!s.complete && !filled(t)) {
-                s.inputs.players[0] = lastLocalInput;
+                for (u32 i = 0; i < localCount(); ++i) s.inputs.players[i] = lastLocalInput[i];
                 markFilled(t);
             }
         }
@@ -219,6 +247,7 @@ void LocalSession::reset() {
     fresh->localName = m->localName;
     fresh->localLoadout = m->localLoadout;
     fresh->localInput = m->localInput;
+    fresh->guests = m->guests;
     fresh->now = m->now;
     m = std::move(fresh);
 }
@@ -232,8 +261,8 @@ bool LocalSession::isReplay() const { return m->replay; }
 u32 LocalSession::replayTicks() const { return m->replay ? static_cast<u32>(m->replayInputs.size()) : 0; }
 u8 LocalSession::localPlayer() const { return 0; }
 u32 LocalSession::playerCount() const { return m->playerCount; }
-u32 LocalSession::lobbyPlayerCount() const { return 1; }
-u32 LocalSession::maxPlayers() const { return m->playerCount; }
+u32 LocalSession::lobbyPlayerCount() const { return m->localCount(); }
+u32 LocalSession::maxPlayers() const { return std::max(m->playerCount, m->localCount()); }
 u64 LocalSession::seed() const { return m->seed; }
 u32 LocalSession::matchData() const { return m->matchData; }
 u32 LocalSession::matchIndex() const { return m->matchIndex; }
@@ -287,14 +316,14 @@ const std::vector<ChatMessage>& LocalSession::chatLog() const { return m->chatLo
 void LocalSession::startMatch(u64 seed, u32 matchData) {
     if (m->state != SessionState::Lobby) return;
     m->rebuildMembers();
-    m->playerCount = 1;
+    m->playerCount = m->localCount();
     for (std::vector<u8>& l : m->loadouts) l.clear();
-    m->loadouts[0] = m->localLoadout;
+    for (u32 i = 0; i < m->playerCount; ++i) m->loadouts[i] = m->members[i].loadout;
     m->seed = seed;
     m->matchData = matchData;
     ++m->matchIndex;
     m->beginRunning();
-    MEALKIT_INFO("Match %u started with 1 player(s), seed %016llx", m->matchIndex, static_cast<unsigned long long>(seed));
+    MEALKIT_INFO("Match %u started with %u player(s), seed %016llx", m->matchIndex, m->playerCount, static_cast<unsigned long long>(seed));
 }
 
 void LocalSession::returnToLobby() {
@@ -334,24 +363,54 @@ void LocalSession::tickExecuted(u32 tick, u64 stateHash) {
     });
 }
 
-void LocalSession::submitLocalInput(u32 tick, const PlayerInput& input) {
+void LocalSession::submitLocalInput(u32 tick, const PlayerInput& input) { submitLocalInputs(tick, &input, 1); }
+
+void LocalSession::submitLocalInputs(u32 tick, const PlayerInput* inputs, u32 count) {
     if (m->state != SessionState::Running || m->replay) return;
-    m->lastLocalInput = input;
+    for (u32 i = 0; i < m->localCount(); ++i) m->lastLocalInput[i] = i < count ? inputs[i] : PlayerInput{};
     if (tick < m->finalNext) return; // already confirmed (the delay shrank)
     Slot& s = m->claim(tick);
     if (m->filled(tick)) return;
-    s.inputs.players[0] = input;
+    for (u32 i = 0; i < m->localCount(); ++i) s.inputs.players[i] = m->lastLocalInput[i];
     m->markFilled(tick);
     m->finalize();
 }
 
-bool LocalSession::submitCommand(const void* data, u32 size) {
-    if (m->state != SessionState::Running || m->replay || size == 0 || size > kMaxCommandBytes) return false;
+bool LocalSession::submitCommand(const void* data, u32 size) { return submitCommandAt(0, data, size); }
+
+bool LocalSession::submitCommandAt(u32 index, const void* data, u32 size) {
+    if (m->state != SessionState::Running || m->replay || index >= m->localCount() || size == 0 || size > kMaxCommandBytes) return false;
     if (m->pendingCommands.size() >= kMaxPendingCommands) return false;
     Command c;
+    c.player = static_cast<u8>(index);
     c.size = static_cast<u8>(size);
     std::memcpy(c.data, data, size);
     m->pendingCommands.push_back(c);
+    return true;
+}
+
+u32 LocalSession::localPlayerCount() const { return m->localCount(); }
+u8 LocalSession::localPlayerAt(u32 index) const { return index < m->localCount() ? static_cast<u8>(index) : kNoPlayer; }
+
+bool LocalSession::setLocalPlayers(u32 count) {
+    if (count == m->localCount()) return true;
+    if (count == 0 || count > kMaxLocalPlayers || (m->state != SessionState::Idle && m->state != SessionState::Lobby)) return false;
+    m->guests.resize(count - 1);
+    if (m->state == SessionState::Lobby) m->rebuildMembers();
+    return true;
+}
+
+void LocalSession::setLocalNameAt(u32 index, const std::string& name) {
+    if (index == 0) setLocalName(name);
+    else if (index <= m->guests.size()) m->guests[index - 1].name = clampUtf8(name, kMaxNameBytes);
+}
+
+bool LocalSession::setLocalLoadoutAt(u32 index, const void* data, u32 size) {
+    if (index == 0) return setLocalLoadout(data, size);
+    if (index > m->guests.size() || size > kMaxLoadoutBytes || m->state == SessionState::Running || m->state == SessionState::Ended) return false;
+    const u8* bytes = static_cast<const u8*>(data);
+    m->guests[index - 1].loadout.assign(bytes, bytes + size);
+    m->guests[index - 1].ownLoadout = true;
     return true;
 }
 
