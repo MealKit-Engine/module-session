@@ -16,6 +16,8 @@
 namespace mealkit::session {
 
 inline constexpr u32 kMaxPlayers = 8;
+inline constexpr u32 kMaxLocalPlayers = 4; // players on one PC (shared screen, split screen)
+inline constexpr u8 kNoPlayer = 0xFF;     // localPlayerAt: that local player has no place in the room (yet)
 inline constexpr u32 kInputBytes = 8;   // player input size defined by the game (per tick)
 inline constexpr u32 kTickWindow = 256; // range of ticks that can be handled at once (about 8.5 seconds at 30Hz)
 inline constexpr u32 kMaxCommandBytes = 200;     // max size of one command
@@ -78,6 +80,8 @@ struct LobbyMember {
     InputKind input = InputKind::KeyboardMouse;
     u32 pingMs = 0;          // round-trip time to the host (measured by the host, 0 for the host itself)
     std::vector<u8> loadout; // match start data that person picked (read with game::readLobbyLoadout)
+    bool guest = false;      // plays on the same PC as `owner` (setLocalPlayers): ready, leaves and is removed together with them
+    u8 owner = 0;            // that PC's first player (the player itself when it isn't a guest)
 };
 
 struct ChatMessage {
@@ -114,6 +118,8 @@ struct RejectInfo {
 
 // Cuts a UTF-8 string to at most maxBytes on character boundaries (names, chat)
 std::string clampUtf8(const std::string& text, u32 maxBytes);
+// Lobby name of another player on the same PC: their own, or "<name> (2)" for local index 1 (empty when neither has a name)
+std::string guestName(const std::string& own, const std::string& name, u32 localIndex);
 
 // Automatic input delay adjustment (host): set at match start from round-trip times measured in the lobby, and changed 1 tick at a time mid-match from the same tick for everyone via an engine confirmed command
 struct AutoDelay {
@@ -179,7 +185,7 @@ public:
     virtual bool sendChat(const std::string& text) = 0;
     virtual const std::vector<ChatMessage>& chatLog() const = 0; // received order, the last kChatLogSize lines
     // Room management, host only (false: not the host, no such player, or not possible in this state)
-    // Removes a player, in the lobby or mid-match. Their session ends with RejectReason::Kicked, and that game can't come back while this
+    // Removes a player and everyone on the same PC, in the lobby or mid-match. Their session ends with RejectReason::Kicked, and that game can't come back while this
     // host keeps the room, not after a restart either (net::LockstepSession::setInstallId, which the game's start sets)
     virtual bool kickPlayer(u32 player) = 0;
     // Lobby: the player becomes the host and I stay in the room as a player, in my place. Everyone else follows by themselves
@@ -187,6 +193,28 @@ public:
     // Lobby: the player takes the place (index below maxPlayers) `to`; whoever is there takes theirs. The match keeps this order, without gaps.
     // Until the first move the host is player 0 in a match
     virtual bool movePlayer(u32 player, u32 to) = 0;
+    // ---- Several players on one PC (shared screen or split screen). Each has a player index, input, loadout and commands of its own;
+    // local index 0 is the player above (localPlayer, setLocalName, ...), 1.. are the others. Sessions without support keep the defaults
+    virtual u32 localPlayerCount() const { return 1; }
+    // Player index of a local player; kNoPlayer when there is none, or the host hasn't given it a place yet
+    virtual u8 localPlayerAt(u32 index) const { return index == 0 ? localPlayer() : kNoPlayer; }
+    // How many play on this PC (1..kMaxLocalPlayers): before a session or in the lobby, false in a match or when the room has no space.
+    // Stays for the next sessions of this object
+    virtual bool setLocalPlayers(u32 count) { return count == 1; }
+    // Empty name: made from mine ("Mina (2)"). A loadout nobody set is a copy of mine
+    virtual void setLocalNameAt(u32 index, const std::string& name) {
+        if (index == 0) setLocalName(name);
+    }
+    virtual bool setLocalLoadoutAt(u32 index, const void* data, u32 size) { return index == 0 && setLocalLoadout(data, size); }
+    // Bits of the players on this PC
+    u32 localPlayerMask() const {
+        u32 mask = 0;
+        for (u32 i = 0; i < localPlayerCount(); ++i)
+            if (const u8 player = localPlayerAt(i); player < kMaxPlayers) mask |= 1u << player;
+        return mask;
+    }
+    bool isLocalPlayer(u32 player) const { return player < kMaxPlayers && (localPlayerMask() & (1u << player)) != 0; }
+
     virtual void startMatch(u64 seed, u32 matchData) = 0; // host only: lobby → running
     virtual void returnToLobby() = 0;                     // host only: running → lobby
 
@@ -194,9 +222,14 @@ public:
     virtual bool canExecute(u32 tick) const = 0;
     virtual const TickInputs& inputs(u32 tick) const = 0;
     virtual void tickExecuted(u32 tick, u64 stateHash) = 0; // right after running the tick
-    virtual void submitLocalInput(u32 tick, const PlayerInput& input) = 0;
+    virtual void submitLocalInput(u32 tick, const PlayerInput& input) = 0; // one player on this PC (further ones stand still)
+    // The input of every player on this PC for this tick, in local index order. Call it once per tick instead of submitLocalInput
+    virtual void submitLocalInputs(u32 tick, const PlayerInput* inputs, u32 count) {
+        if (count > 0) submitLocalInput(tick, inputs[0]);
+    }
     // Confirmed command (only Running, size 1..kMaxCommandBytes): goes into the next confirmed tick. false if the queue is full
     virtual bool submitCommand(const void* data, u32 size) = 0;
+    virtual bool submitCommandAt(u32 index, const void* data, u32 size) { return index == 0 && submitCommand(data, size); } // sent by that local player
     virtual u32 connectedMask() const = 0; // players connected during the match (bit = player index, as of executed ticks)
 
     // ---- Late join (host provides a snapshot, the joiner fast-forwards)

@@ -80,6 +80,13 @@ public:
     void tickExecuted(u32 tick, u64 stateHash) override;
     void submitLocalInput(u32 tick, const PlayerInput& input) override;
     bool submitCommand(const void* data, u32 size) override;
+    u32 localPlayerCount() const override;
+    u8 localPlayerAt(u32 index) const override;
+    bool setLocalPlayers(u32 count) override;
+    void setLocalNameAt(u32 index, const std::string& name) override;
+    bool setLocalLoadoutAt(u32 index, const void* data, u32 size) override;
+    void submitLocalInputs(u32 tick, const PlayerInput* inputs, u32 count) override;
+    bool submitCommandAt(u32 index, const void* data, u32 size) override;
     u32 connectedMask() const override;
 
     // No late join without a network
@@ -146,6 +153,13 @@ public:
     void tickExecuted(u32 tick, u64 stateHash) override { t->tickExecuted(tick, stateHash); }
     void submitLocalInput(u32 tick, const PlayerInput& input) override { t->submitLocalInput(tick, input); }
     bool submitCommand(const void* data, u32 size) override { return t->submitCommand(data, size); }
+    u32 localPlayerCount() const override { return t->localPlayerCount(); }
+    u8 localPlayerAt(u32 index) const override { return t->localPlayerAt(index); }
+    bool setLocalPlayers(u32 count) override { return t->setLocalPlayers(count); }
+    void setLocalNameAt(u32 index, const std::string& name) override { t->setLocalNameAt(index, name); }
+    bool setLocalLoadoutAt(u32 index, const void* data, u32 size) override { return t->setLocalLoadoutAt(index, data, size); }
+    void submitLocalInputs(u32 tick, const PlayerInput* inputs, u32 count) override { t->submitLocalInputs(tick, inputs, count); }
+    bool submitCommandAt(u32 index, const void* data, u32 size) override { return t->submitCommandAt(index, data, size); }
     u32 connectedMask() const override { return t->connectedMask(); }
     bool snapshotWanted() const override { return t->snapshotWanted(); }
     void provideSnapshot(u32 tick, const std::vector<u8>& bytes) override { t->provideSnapshot(tick, bytes); }

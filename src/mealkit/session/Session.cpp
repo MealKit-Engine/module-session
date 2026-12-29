@@ -23,6 +23,12 @@ std::string clampUtf8(const std::string& text, u32 maxBytes) {
     return text.substr(0, end);
 }
 
+std::string guestName(const std::string& own, const std::string& name, u32 localIndex) {
+    if (!own.empty() || name.empty()) return own;
+    const std::string number = " (" + std::to_string(localIndex + 1) + ")";
+    return clampUtf8(name, kMaxNameBytes - static_cast<u32>(number.size())) + number;
+}
+
 const char* platformName() {
 #if defined(__ANDROID__)
     return "android";
