@@ -82,6 +82,9 @@ struct LobbyMember {
     std::vector<u8> loadout; // match start data that person picked (read with game::readLobbyLoadout)
     bool guest = false;      // plays on the same PC as `owner` (setLocalPlayers): ready, leaves and is removed together with them
     u8 owner = 0;            // that PC's first player (the player itself when it isn't a guest)
+    // Who it is, the same number in every room and after a restart (game::Moderation: blocking, reports): the platform's user id in an online lobby, else
+    // made from their game's install id, which can't be worked out from it. The same for everyone on one PC. 0 = not known
+    u64 person = 0;
 };
 
 struct ChatMessage {
@@ -89,6 +92,7 @@ struct ChatMessage {
     u8 player = 0;
     std::string name; // name at send time
     std::string text;
+    u64 person = 0; // who, as in LobbyMember: another player may have that index later
 };
 
 // Content hash components (compared separately to report rejection reasons): order of game::MatchData::contentParts
