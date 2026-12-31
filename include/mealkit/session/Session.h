@@ -48,7 +48,7 @@ void forEachCommand(const TickInputs& in, F&& f) {
         const u8 player = in.commands[i];
         const u32 size = in.commands[i + 1];
         if (i + 2 + size > in.commandBytes) break;
-        f(player, in.commands + i + 2, size);
+        if (player < kMaxPlayers) f(player, in.commands + i + 2, size); // games index by the player: a damaged packet has any byte
         i += 2 + size;
     }
 }
